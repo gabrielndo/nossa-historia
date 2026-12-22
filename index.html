@@ -1299,7 +1299,7 @@ function drawMood(c, spr, x, y, mood, kind, side) {
     return;
   }
   if (mood === 'smile') {
-    if (her) { P(8, 8, 2, 1, spr.skin); P(7, 8, 1, 1, '#d9466b'); P(10, 8, 1, 1, '#d9466b'); P(8, 9, 2, 1, '#d9466b'); } // boca fechada, cantos para cima (branco aqui parecia um dente só)
+    if (her) { P(6, 8, 1, 1, '#d9466b'); P(7, 8, 4, 1, '#ffffff'); P(11, 8, 1, 1, '#d9466b'); P(7, 9, 4, 1, '#d9466b'); } // opção 5: 4 px de dentes (com 2 parecia um dente só) + cantos dos lábios
     else P(7, 9, 3, 1, '#ffffff');
   } else if (mood === 'surprise') {
     spr.eyes.forEach(([ex, ey]) => { P(ex, ey, 1, 2, dark); P(ex, ey - 2, 1, 1, her ? '#3d2b22' : dark); });
