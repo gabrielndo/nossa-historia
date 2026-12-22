@@ -3,6 +3,9 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<!-- Pede aos buscadores para não listar a página nem as fotos (quem tem o link continua abrindo) -->
+<meta name="robots" content="noindex, nofollow, noarchive, noimageindex" />
+<meta name="referrer" content="no-referrer" />
 <title>Momentos</title>
 <style>
   /* Fontes embutidas (subconjunto latino, cobre acentos do português) */
@@ -2015,12 +2018,40 @@ function showPhoto(keys, captions) {
   box.innerHTML = keys.map((k, i) => `<div class="pol"><div class="tape"></div><img src="${PHOTOS[k]}" alt="Nossa foto" /><div class="cap">${captions[i] || ''}</div></div>`).join('');
   $('photo-pop').classList.add('show');
 }
+// Foto do passo atual que ainda não apareceu (photoDelay). Se ela tocar antes, o toque mostra a foto.
+const PHOTO_MIN_MS = 700; // tempo mínimo com a foto na tela antes de um toque poder avançar
+let pendingPhoto = null, photoShownAt = 0;
+function revealPhoto() {
+  if (!pendingPhoto) return;
+  const p = pendingPhoto; pendingPhoto = null;
+  photoShownAt = performance.now();
+  showPhoto(p.photo, p.caption);
+}
 function hidePhoto() { $('photo-pop').classList.remove('show'); }
 function flash() { const f = $('flash'); f.classList.add('on'); shutter(); setTimeout(() => f.classList.remove('on'), 90); }
 
 // =====================================================================
 // LAÇO PRINCIPAL E FLUXO DA HISTÓRIA
 // =====================================================================
+// Relógio fixo: a animação sempre anda 60 passos por SEGUNDO, não um passo por quadro da tela.
+// Tela de 120 Hz: pula quadros. Tela a 30 Hz (economia de bateria): dá 2 passos por quadro.
+// `passo` roda uma vez por passo; se devolver false, a animação termina.
+const STEP_MS = 1000 / 60;
+function animar(passo) {
+  let last = null, acc = 0;
+  function quadro(now) {
+    let dt = last === null ? STEP_MS : now - last;
+    last = now;
+    if (Math.abs(dt - STEP_MS) < 2) dt = STEP_MS; // tela de 60 Hz: ignora a oscilação e mantém 1 passo por quadro
+    acc += Math.min(dt, 100);                     // voltou de outro app: não tenta recuperar o tempo todo
+    while (acc >= STEP_MS - 0.01) {
+      acc -= STEP_MS;
+      if (passo() === false) return;
+    }
+    requestAnimationFrame(quadro);
+  }
+  requestAnimationFrame(quadro);
+}
 let scene = null, st = null, tick = 0, paused = true;
 function switchScene(name) {
   scene = SCENES[name];
@@ -2046,7 +2077,6 @@ function zoomOut() { cv.style.transform = 'scale(1)'; }
 function loop() {
   tick++;
   if (scene && !paused) { scene.update(st); checkHug(st); scene.draw(st, tick); drawIris(); }
-  requestAnimationFrame(loop);
 }
 
 let chapterIdx = 0, stepIdx = 0, busy = false;
@@ -2089,7 +2119,8 @@ async function playStep() {
     if ('h' in step.bubbles) st.h.bubble = step.bubbles.h;
   }
   if (step.flash) flash();
-  if (step.photo) setTimeout(() => { if (token === stepToken) showPhoto(step.photo, step.caption); }, step.photoDelay || (step.flash ? 250 : 0));
+  pendingPhoto = step.photo ? step : null;
+  if (step.photo) setTimeout(() => { if (token === stepToken) revealPhoto(); }, step.photoDelay || (step.flash ? 250 : 0));
   if (step.toast) setTimeout(() => toast(step.toast), 500);
   if (step.rel != null) setRel(step.rel);
   speak(step.text, step.who || 'g');
@@ -2098,6 +2129,8 @@ async function next() {
   if (busy) return;
   if (typing) { finishTyping(); return; }
   if (!canContinue) return;
+  if (pendingPhoto) { revealPhoto(); return; }                    // 1º toque: mostra a foto
+  if (performance.now() - photoShownAt < PHOTO_MIN_MS) return;     // evita pular a foto sem querer
   hidePhoto();
   stepIdx++;
   if (stepIdx >= STORY[chapterIdx].steps.length) {
@@ -2146,7 +2179,7 @@ const giftIcon = makeSprite([
   '.RRRRYYRRRR.', '.RRRRYYRRRR.', '.RRRRYYRRRR.', '.rrrrYYrrrr.',
 ], { Y: '#e6c27a', R: '#d92638', r: '#8e1120' });
 function phoneLoop() {
-  if (!phoneOn) return;
+  if (!phoneOn) return false;
   phoneT++;
   pctx.imageSmoothingEnabled = false;
   pctx.fillStyle = '#0b0204'; pctx.fillRect(0, 0, 60, 112);
@@ -2166,7 +2199,6 @@ function phoneLoop() {
     pctx.drawImage(giftIcon, 12 + shake, 36, 36, 30);
     $('phone-label').textContent = '🎁 Presente desbloqueado!';
   }
-  requestAnimationFrame(phoneLoop);
 }
 
 function drawCracks() {
@@ -2226,8 +2258,9 @@ async function finale() {
   cv.style.transform = 'scale(2.3)';
   await sleep(1100);
   $('phone').classList.add('show');
-  phoneOn = true; phoneMode = 'replay'; phoneT = 0; phoneLoop();
-  await sleep(40 * REPLAY.length * 17 + 400);
+  phoneOn = true; phoneMode = 'replay'; phoneT = 0; animar(phoneLoop);
+  while (phoneT < 40 * REPLAY.length) await sleep(50); // espera o replay passar pelos 5 capítulos
+  await sleep(300);
   phoneMode = 'gift';
   toast('🎁 Presente desbloqueado!');
   await sleep(1500);
@@ -2311,8 +2344,8 @@ function startMineirao() {
   }
   const fireworks = [];
   let t = 0;
-  (function frame() {
-    if (!document.getElementById('ticket-modal').classList.contains('open')) { mineiraoOn = false; return; }
+  animar(function frame() {
+    if (!document.getElementById('ticket-modal').classList.contains('open')) { mineiraoOn = false; return false; }
     t++;
     c.drawImage(base, 0, 0);
     crowd.forEach(([x, y, col, n]) => { if (((t >> 3) + n) % 7) px(c, x, y, 1, 1, col); });
@@ -2339,8 +2372,7 @@ function startMineirao() {
     }
     // brilho no lago da Pampulha
     for (let k = 0; k < 8; k++) { const lx = (k * 23 + t * 0.3) % W; if (((t >> 4) + k) % 3) px(c, lx, 76 + (k * 3) % 6, 3, 1, 'rgba(255,255,255,0.7)'); }
-    requestAnimationFrame(frame);
-  })();
+  });
 }
 
 // Reduz o ingresso (zoom) para caber inteiro na tela, com o botão "Continuar" visível
@@ -2360,11 +2392,11 @@ function launchConfetti() {
   const pieces = Array.from({ length: 140 }, () => ({ x: canvas.width / 2 + (Math.random() - 0.5) * 140, y: canvas.height / 2, vx: (Math.random() - 0.5) * 14,
     vy: (Math.random() - 0.8) * 15 - 3, size: Math.random() * 7 + 4, color: colors[Math.floor(Math.random() * colors.length)], rot: Math.random() * 360, vrot: (Math.random() - 0.5) * 12 }));
   let frame = 0;
-  (function animate() {
+  animar(function animate() {
     c.clearRect(0, 0, canvas.width, canvas.height);
     pieces.forEach(p => { p.x += p.vx; p.y += p.vy; p.vy += 0.35; p.rot += p.vrot; c.save(); c.translate(p.x, p.y); c.rotate(p.rot * Math.PI / 180); c.fillStyle = p.color; c.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.6); c.restore(); });
-    if (++frame < 170) requestAnimationFrame(animate); else c.clearRect(0, 0, canvas.width, canvas.height);
-  })();
+    if (++frame >= 170) { c.clearRect(0, 0, canvas.width, canvas.height); return false; }
+  });
 }
 
 // Código de barras do ingresso
@@ -2410,8 +2442,8 @@ $('name-h').textContent = CFG.herName;
 (function titleArt() {
   const c = $('title-canvas').getContext('2d');
   let t = 0;
-  (function draw() {
-    if ($('title-screen').classList.contains('hide')) return;
+  animar(function draw() {
+    if ($('title-screen').classList.contains('hide')) return false;
     t++;
     c.clearRect(0, 0, 96, 64);
     c.drawImage(SPR.gab[0], 28, 26 + ((t >> 5) & 1));
@@ -2419,8 +2451,7 @@ $('name-h').textContent = CFG.herName;
     c.drawImage(SPR.crystal[(t >> 4) & 1], 33, 12 + Math.round(Math.sin(t * 0.08) * 1.5));
     const hy = 18 - ((t * 0.3) % 14);
     c.globalAlpha = 1 - ((t * 0.3) % 14) / 14; c.drawImage(SPR.heart, 44, hy); c.globalAlpha = 1;
-    requestAnimationFrame(draw);
-  })();
+  });
 })();
 
 // O script só roda depois que o arquivo inteiro carregou: libera o botão
@@ -2438,7 +2469,7 @@ $('play-btn').addEventListener('click', async () => {
   busy = false;
   playStep();
 });
-loop();
+animar(loop);
 </script>
 </body>
 </html>
